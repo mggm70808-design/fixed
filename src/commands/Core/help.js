@@ -1,0 +1,147 @@
+import {
+    SlashCommandBuilder,
+} from "discord.js";
+import { InteractionHelper } from '../../utils/interactionHelper.js';
+import { createEmbed } from "../../utils/embeds.js";
+import {
+    createSelectMenu,
+} from "../../utils/components.js";
+import fs from "fs/promises";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const CATEGORY_SELECT_ID = "help-category-select";
+const ALL_COMMANDS_ID = "help-all-commands";
+const HELP_MENU_TIMEOUT_MS = 5 * 60 * 1000;
+
+const CATEGORY_ICONS = {
+    Core: "ℹ️",
+    Moderation: "🛡️",
+    Music: "🎵",
+    Leveling: "📊",
+    Utility: "🔧",
+    Ticket: "🎫",
+    Welcome: "👋",
+    Counter: "🔢",
+    Tools: "🛠️",
+    "Reaction Roles": "🎭",
+    Community: "👥",
+    "Join To Create": "🔌",
+    Verification: "✅",
+};
+
+function formatCategoryName(rawCategory) {
+    return rawCategory
+        .replace(/_/g, '')
+        .replace(/([a-z])([A-Z])/g, '$1 $2')
+        .replace(/\b\w/g, (char) => char.toUpperCase());
+}
+
+export async function createInitialHelpMenu(client) {
+    const commandsPath = path.join(__dirname, "../../commands");
+    const categoryDirs = (
+        await fs.readdir(commandsPath, { withFileTypes: true })
+    )
+        .filter((dirent) => dirent.isDirectory())
+        .map((dirent) => dirent.name)
+        .sort();
+
+    const options = [
+        {
+            label: "📋 All Commands",
+            description: "Browse every available command in a single list",
+            value: ALL_COMMANDS_ID,
+        },
+        ...categoryDirs.map((category) => {
+            const categoryName = formatCategoryName(category);
+            const icon = CATEGORY_ICONS[categoryName] || "🔍";
+            return {
+                label: `${icon} ${categoryName}`,
+                description: `View commands in the ${categoryName} category`,
+                value: category,
+            };
+        }),
+    ];
+
+    const botName = client?.user?.username || "Bot";
+    const embed = createEmbed({
+        title: `📖 ${botName} Help`,
+        description: 'Set up your server, pick what to enable, then browse commands below.',
+        color: 'primary',
+        thumbnail: client.user?.displayAvatarURL?.({ size: 1024 }),
+        fields: [
+            {
+                name: '🚀 Getting Started',
+                value: [
+                    '**1. Launch setup** — Run `/configwizard` to configure prefix, mod role, and logs.',
+                    '**2. Enable systems** — Use `/commands dashboard` to turn categories on or off.',                    '**3. Browse commands** — Use the menu below to view categories and commands.',
+                ].join('\n'),
+                inline: false,
+            },
+            {
+                name: 'ℹ️ How It Works',
+                value: [
+                    '• Dashboard commands manage each feature visually',
+                    '• Settings are saved per server',
+                    '• Slash commands and prefixes both work once enabled',
+                ].join('\n'),
+                inline: false,
+            },
+        ],
+    });
+    embed.setTimestamp();
+
+    const selectRow = createSelectMenu(
+        CATEGORY_SELECT_ID,
+        "Select to view the commands",
+        options,
+    );
+
+    return {
+        embeds: [embed],
+        components: [selectRow],
+    };
+}
+
+export default {
+    slashOnly: true,
+    data: new SlashCommandBuilder()
+        .setName("help").setDescription("عرض قائمة المساعدة بكل الأوامر المتاحة"),
+
+    async execute(interaction, guildConfig, client) {
+        
+        const { MessageFlags } = await import('discord.js');
+        await InteractionHelper.safeDefer(interaction);
+        
+        const { embeds, components } = await createInitialHelpMenu(client);
+
+        await InteractionHelper.safeEditReply(interaction, {
+            embeds,
+            components,
+        });
+
+        setTimeout(async () => {
+            try {
+                if (!InteractionHelper.isInteractionValid(interaction)) {
+                    return;
+                }
+
+                const closedEmbed = createEmbed({
+                    title: "Help menu closed",
+                    description: "Help menu has been closed, use /help again.",
+                    color: "secondary",
+                });
+
+                await InteractionHelper.safeEditReply(interaction, {
+                    embeds: [closedEmbed],
+                    components: [],
+                });
+            } catch (error) {
+                logger.debug('Help menu close edit failed (interaction may have expired):', error?.message);
+            }
+        }, HELP_MENU_TIMEOUT_MS);
+    },
+};
